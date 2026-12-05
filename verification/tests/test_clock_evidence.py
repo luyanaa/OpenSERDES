@@ -77,12 +77,27 @@ class TestClockEvidence(unittest.TestCase):
         self.assertIn("no verified post-route timing closure", text)
         self.assertIn("CP-implied 34 MHz", text)
 
-    def test_ihp_has_no_closure(self) -> None:
-        payload = self._check("ihp-sg13g2", 20.0)  # 80 MHz sample
+    def test_ihp_timing_closed_is_not_physical(self) -> None:
+        for rate in (20.0, 22.25):
+            with self.subTest(rate=rate):
+                payload = self._check("ihp-sg13g2", rate,
+                                      {"require_clock_evidence": "timing_closed"})
+                self.assertEqual(payload["clock_evidence"]["tier"], "timing_closed")
+                self.assertTrue(payload["clock_evidence"]["satisfied"])
+
+    def test_ihp_above_closure_is_unverified(self) -> None:
+        payload = self._check("ihp-sg13g2", 22.26)
         self.assertEqual(payload["clock_evidence"]["tier"], "none")
         text = " ".join(self._clock_warnings(payload))
-        self.assertIn("no verified post-route timing closure", text)
-        self.assertIn("CP-implied 91 MHz", text)
+        self.assertIn("exceeds the verified post-route timing closure", text)
+        self.assertIn("89 MHz", text)
+        self.assertIn("CP-implied 97 MHz", text)
+
+    def test_require_physical_signoff_rejects_ihp(self) -> None:
+        code, text = self._run("ihp-sg13g2", 20.0,
+                               {"require_clock_evidence": "physical_signoff"})
+        self.assertEqual(code, 2, text)
+        self.assertIn("tier 'timing_closed'", text)
 
     def test_icsprout_has_no_closure(self) -> None:
         payload = self._check("icsprout55", 16.25)  # 65 MHz sample

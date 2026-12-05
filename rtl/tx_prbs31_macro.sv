@@ -3,39 +3,14 @@
 /* verilator lint_off DECLFILENAME */
 // File name kept as-is; the module inside is the PRBS31 word generator cell.
 
-// -----------------------------------------------------------------------------
-// Standalone 2 Gb/s-class PRBS31 TX macro (Stage A deliverable).
-//
-// Data path:  prbs31_word_gen (parallel PRBS front) -> tx_parallel_mux
-//             (quarter-rate last stage) -> tx_driver (PMA wrapper).
-//
-// Why a parallel PRBS front instead of the sequential prbs_gen: prbs_gen
-// emits one bit per clock; driving a 2 Gb/s stream from it would put the
-// LFSR on a 2 GHz clock, i.e. the digital loop at line rate.  prbs31_word_gen
-// advances the same x^31 + x^28 + 1 (PRBS31) LFSR by 4 steps per 500 MHz
-// word clock and exposes the 4 successive MSBs as one nibble, so the digital
-// loop runs at the word rate only.  The bit order matches prbs_gen's
-// MSB-of-SEED-first convention.
-//
-// Ports (standalone: own clocking, nothing wired into the SoC wrapper):
-//   clk_word  : 500 MHz nibble/word clock (digital loop domain)
-//   clk_ph[3:0]: ideal 500 MHz phases, 90 deg apart, driving the final MUX.
-//                Stage A keeps these as ideal inputs; the real PLL/DCO macro
-//                is out of scope and slots in later behind the same pins.
-//   serial_out: 2 Gb/s serial stream (through the tx_driver wrapper)
-//   data_valid: clk_word-domain flag; asserts on the clk_word edge that
-//               loads the first valid PRBS nibble -- serial data starts at
-//               the following clk_ph[0] edge.
-//   nibble_dbg: observation tap of the parallel nibble into the final MUX.
-//
-// Clock relationships (see tx_parallel_mux header for the full contract):
-//   clk_word leads clk_ph[0] by 250 ps; clk_ph[k] leads clk_ph[k+1] by 500 ps.
-//
-// Future generator hookup (not wired now): gen_ip.py would grow a
-// `rate_mode: quarter` option that emits this macro's RTL + SDC clock groups
-// as the TX side of a quarter-rate lane; the 4 phase-clock pins would then be
-// bound to the clock-macro outputs at the wrapper level.
-// -----------------------------------------------------------------------------
+// Standalone quarter-rate PRBS31 TX: word generator -> phase mux -> driver.
+// Four successive MSBs of x^31+x^28+1 leave LSB-first in each nibble.
+// clk_word must load a word between ph3 and the following ph0; the caller
+// supplies it even with internal phase clocks. At 500 MHz, nominal phase
+// spacing is 500 ps and the word clock leads ph0 by 250 ps.
+// data_valid marks the loaded word; disable holds the source state/valid,
+// clear reseeds it, and reset also clears the serializer. Asynchronous DCO
+// stop/restart is not a glitchless stream pause: hold reset across it.
 
 // Parallel PRBS31 front: 4 bits per word clock, LSB-first (nibble[0] first).
 module prbs31_word_gen #(
@@ -84,18 +59,15 @@ module prbs31_word_gen #(
 
 endmodule
 
-// Stage B (real-clock option): USE_REAL_CLOCK=1 swaps the external ideal
-// clk_ph ports for the on-macro real multiphase clock, pma/tx_clk4.sv ->
-// PLL_MULTIPHASE_DCO (the signed-off cdr_ihp130 block, STEP=3 ~500 MHz
-// class).  The macro stays standalone either way -- nothing is wired into
-// the SoC wrapper.  dco_en gates the ring; in the ideal-clock mode it is
-// unused (appended last so existing Stage-A instantiations still elaborate).
+// USE_REAL_CLOCK selects tx_clk4 and its pinned DCO instead of external
+// phases. dco_en gates either internal clock model; external clocks remain
+// the caller's responsibility. TX_PERIOD_NS applies only to behavioral sim.
 module tx_prbs31_macro #(
     parameter logic [30:0] PRBS_SEED    = 31'h7FFF_FFFF,
     parameter bit          USE_REAL_CLOCK = 1'b0, // 1: internal tx_clk4/PLL_MULTIPHASE_DCO
-    parameter integer      TX_STEP        = 3,    // DCO STEP (freq centering)
-    parameter integer      TX_CLOSE_LOAD  = 1,    // DCO closing-node load trim
-    parameter bit          TX_TAP_PAIR    = 1'b1  // tx_clk4 USE_TAP_PAIR
+    parameter integer      TX_STEP        = 6,
+    parameter integer      TX_CLOSE_LOAD  = 1,
+    parameter real         TX_PERIOD_NS   = 2.0
 ) (
     input  wire        clk_word,      // 500 MHz word clock (digital loop)
     input  wire [3:0]  clk_ph,        // ideal 500 MHz phases, 90 deg apart
@@ -120,7 +92,8 @@ module tx_prbs31_macro #(
             tx_clk4 #(
                 .STEP        (TX_STEP),
                 .CLOSE_LOAD  (TX_CLOSE_LOAD),
-                .USE_TAP_PAIR(TX_TAP_PAIR)
+                .PERIOD_NS   (TX_PERIOD_NS),
+                .PH0_T_NS    (TX_PERIOD_NS / 4.0)
             ) u_clk4 (
                 .DCO_EN   (dco_en),
                 .clk_ph   (ph_ser),

@@ -285,7 +285,7 @@ def run_case(name: str, top: str, sources: list[str], params: dict,
              defines: list[str] | None = None) -> tuple[bool, str]:
     BUILD.mkdir(parents=True, exist_ok=True)
     exe = BUILD / name
-    cmd = [IVERILOG, "-g2012", "-Wall", "-o", str(exe)]
+    cmd = [IVERILOG, "-g2012", "-Wall", "-s", top, "-o", str(exe)]
     for d in incdirs or []:
         cmd.append(f"-I{d}")
     for d in defines or []:
@@ -689,8 +689,11 @@ def main() -> int:
     gen_total, gen_failed = run_generator_checks()
     ep_total, ep_failed = run_rx_endpoint_checks()
     signoff_total, signoff_failed = run_signoff_checks()
-    total = len(CASES) + gen_total + ep_total + signoff_total
-    failures += gen_failed + ep_failed + signoff_failed
+    pma = subprocess.run(
+        [sys.executable, "-m", "unittest", "verification.tests.test_pma", "-v"],
+        cwd=ROOT, timeout=600)
+    total = len(CASES) + gen_total + ep_total + signoff_total + 1
+    failures += gen_failed + ep_failed + signoff_failed + int(pma.returncode != 0)
     print(f"\n{total - failures}/{total} regression cases passed")
     return 1 if failures else 0
 

@@ -1,463 +1,362 @@
-`timescale 1ns/1ps
-// -----------------------------------------------------------------------------
-// Stage-B TX TB: PRBS31 TX macro on the REAL multiphase clock path.
-//
-// Two compile modes from this one file:
-//
-//  A) Functional (behavioral tx_clk4, ideal 4-phase gen):
-//     iverilog -g2012 -DTX_CLK4_BEHAVIORAL -o build/tb_tx_prbs31_pma.vvp \
-//       rtl/tx_prbs31_macro.sv rtl/tx_parallel_mux.sv pma/tx_clk4.sv \
-//       pma/tx_driver.sv tb/tb_tx_prbs31_pma.sv
-//     (ulimit -v 4000000; vvp build/tb_tx_prbs31_pma.vvp)
-//
-//  B) Structural (real PLL_MULTIPHASE_DCO path elaborates AND oscillates,
-//     using TIMED stand-ins for the PLL_CELL_* wrappers -- the PDK cells are
-//     zero-delay in digital sim, so the ring cannot self-oscillate without
-//     them, same approach as adpll_gen src/pll_multiphase_dco_tb.v):
-//     iverilog -g2012 -DTX_CLK4_STRUCT -o build/tb_tx_prbs31_pma_struct.vvp \
-//       rtl/tx_prbs31_macro.sv rtl/tx_parallel_mux.sv pma/tx_clk4.sv \
-//       pma/tx_driver.sv /grid/adpll_gen/src/pll_multiphase_dco.v \
-//       tb/tb_tx_prbs31_pma.sv
-//     (ulimit -v 4000000; vvp build/tb_tx_prbs31_pma_struct.vvp)
-//
-// Mode A checks that serial_out still reconstructs PRBS31 bit-exactly at the
-// right times (checker approach reused from tb/tb_tx_parallel_mux.sv): DDR
-// 1 GHz reference sampling, per-phase error count, per-phase edge deviation
-// (inter-phase skew).  Mode B measures the real ring: gated = no oscillation,
-// enabled = oscillation, DCO period, and the measured clk_ph phase offsets of
-// BOTH mappings (even taps PHASE[0,2,4,6], tap pair PHASE[0]/PHASE[4]+comp)
-// against the ideal 0/90/180/270 grid.
-// -----------------------------------------------------------------------------
-`ifdef TX_CLK4_STRUCT
-// ---------------------------------------------------------------------------
-// Timed sim stand-ins for the PLL_CELL_* PDK wrappers (structure-identical
-// port lists, behavioral #delay bodies, TT-like 40 ps per stage).  Only the
-// three cell types PLL_MULTIPHASE_DCO uses are needed.  Compile this mode
-// WITH pll_multiphase_dco.v and WITHOUT any pll_cells_*.v.
-// ---------------------------------------------------------------------------
-module PLL_CELL_INVX1(input I, output ZN);
-    assign #0.040 ZN = ~I;                       // sg13g2_inv_1 stand-in
-endmodule
-module PLL_CELL_BUFFX0(input I, output Z);
-    assign #0.040 Z  = I;                        // sg13g2_buf_1 stand-in
-endmodule
-module PLL_CELL_NAND2X1(input A0, A1, output ZN);
-    assign #0.040 ZN = ~(A0 & A1);               // sg13g2_nand2_1 stand-in
-endmodule
-module PLL_CELL_AND2X1(input A0, A1, output Z);
-    assign #0.040 Z  = (A0 & A1);                // sg13g2_and2_1 stand-in
-endmodule
+`timescale 1ns/1fs
+`default_nettype none
+`ifndef PMA_RATE_MHZ
+`define PMA_RATE_MHZ 500
 `endif
 
-module tb_tx_prbs31_pma;
+// Same clock, control, and independent bit scoreboard in both modes.
+// Compile with -s tb_tx_prbs31_pma and optionally -DTX_CLK4_BEHAVIORAL.
+// Structural builds use pma/adpll_gen/pll_multiphase_dco.v and
+// tb/pll_cells_timed.v. +INJECT_ERROR / +FORCE_TIMEOUT must exit nonzero.
+module tb_tx_prbs31_pma #(
+    parameter integer NBITS = 20000
+);
+    localparam real T = 1000.0 / `PMA_RATE_MHZ;
+    localparam real INV = T / 48.0;
+    localparam real TIME_TOL = T / 1000.0;
+    localparam real GAP_TOL = 1.2 * INV + TIME_TOL;
+    localparam logic [30:0] SEED = 31'h7fff_ffff;
+`ifdef TX_CLK4_BEHAVIORAL
+    localparam MODE = "behavioral";
+`else
+    localparam MODE = "structural";
+`endif
 
-`ifndef TX_CLK4_STRUCT
-    // =========================================================================
-    // MODE A: functional BER on the behavioral 4-phase clock
-    // =========================================================================
-    localparam int unsigned NBITS = 20000;
-    localparam real         RST_AT = 6.3;    // reset deassert (ns)
-    localparam real         BASE   = 8.5;    // first checked UI boundary (ns)
-
-    logic        clk_word;
-    logic        rst_n;
-    logic        enable;
-    logic        clear;
-    logic        dco_en;
-    logic        serial;
-    logic        dv;
-    logic [3:0]  nib_dbg;
-    logic        clk_ref;                    // 1 GHz DDR sampling reference
-
-    // clk_word: 500 MHz, posedge 250 ps before every clk_ph[0] posedge
-    // (tx_clk4 behavioral puts the first ph0 posedge at 0.5 ns).
-    initial begin
-        clk_word = 1'b0;
-        #0.25;
-        forever begin
-            clk_word = 1'b1; #1.0;
-            clk_word = 1'b0; #1.0;
-        end
-    end
-
+    logic rst_n, enable = 1'b0, clear = 1'b0, dco_en = 1'b0;
+    wire serial, dv, clk_word;
+    wire [3:0] nibble_dbg, ph_obs;
     tx_prbs31_macro #(
-        .PRBS_SEED     (31'h7FFF_FFFF),
-        .USE_REAL_CLOCK(1'b1)
+        .PRBS_SEED(SEED), .USE_REAL_CLOCK(1'b1), .TX_PERIOD_NS(T)
     ) dut (
-        .clk_word  (clk_word),
-        .clk_ph    (4'b0),               // unused in real-clock mode
-        .rst_n     (rst_n),
-        .enable    (enable),
-        .clear     (clear),
-        .dco_en    (dco_en),
-        .serial_out(serial),
-        .data_valid(dv),
-        .nibble_dbg(nib_dbg)
+        .clk_word(clk_word), .clk_ph(4'b0), .rst_n(rst_n),
+        .enable(enable), .clear(clear), .dco_en(dco_en),
+        .serial_out(serial), .data_valid(dv), .nibble_dbg(nibble_dbg)
     );
-
-    wire [3:0] ph_obs;                 // serializer phase clocks (observation)
     assign ph_obs = dut.ph_ser;
+    // Inertial delay cancels a pending word edge when the ring is stopped.
+    // This is a testbench relationship, not an independent ideal clock.
+    assign #(T / 8.0) clk_word = ph_obs[3] & dco_en;
 
-    // 1 GHz reference: one sample per 500 ps UI across both edges.
-    initial begin
-        clk_ref = 1'b0;
-        #8.75;
-        forever begin
-            clk_ref = 1'b1; #0.5;
-            clk_ref = 1'b0; #0.5;
-        end
-    end
-
-    // ---- PRBS31 reference (same convention as rtl/prbs_gen.sv: MSB first) --
-    logic [30:0] ref_state;
-    function automatic bit ref_next();
-        bit b;
-        b         = ref_state[30];
-        ref_state = {ref_state[29:0], ref_state[30] ^ ref_state[27]};
-        return b;
+    function automatic real abs_real(input real x);
+        abs_real = (x < 0.0) ? -x : x;
     endfunction
 
-    int unsigned bit_idx;
-    int unsigned errors;
-    int unsigned phase_errors [0:3];
-    real         max_skew     [0:3];
-    int unsigned skew_errors;
-    bit          exp_bit;
-    bit          got_bit;
-
-    task automatic check_bit();
-        exp_bit = ref_next();
-        got_bit = serial;
-        if (exp_bit !== got_bit) begin
-            errors++;
-            phase_errors[bit_idx % 4]++;
-            if (errors <= 20)
-                $display("[ERR ] t=%0t ps ui=%0d phase=%0d exp=%b got=%b",
-                         $time, bit_idx, bit_idx % 4, exp_bit, got_bit);
+    // Scalar PRBS reference: never seeded or aligned from DUT observations.
+    function automatic [30:0] step_bit(input logic [30:0] s);
+        step_bit = {s[29:0], s[30] ^ s[27]};
+    endfunction
+    function automatic [3:0] peek_word(input logic [30:0] s);
+        logic [30:0] tmp;
+        begin
+            tmp = s;
+            for (integer i = 0; i < 4; i++) begin
+                peek_word[i] = tmp[30];
+                tmp = step_bit(tmp);
+            end
         end
-        bit_idx++;
+    endfunction
+
+    logic [30:0] ref_state = SEED;
+    logic [30:0] next_state;
+    logic [3:0] expected_word = 4'b0;
+    logic expected_valid = 1'b0;
+    bit have_word = 1'b0;
+    integer next_slot = 0;
+    integer checked_bits = 0, all_bits = 0, checked_words = 0;
+    integer phase_bits [0:3];
+    bit inject_error, inject_x, force_timeout;
+
+    // Model the input contract, including the mux's pre-update word capture.
+    // Disable holds LFSR/valid; clear reseeds but does not flush the mux.
+    always @(posedge clk_word or negedge rst_n) begin
+        if (!rst_n) begin
+            ref_state = SEED;
+            expected_word = 4'b0;
+            expected_valid = 1'b0;
+            have_word = 1'b0;
+            next_slot = 0;
+        end else begin
+            if (have_word && next_slot != 4)
+                $fatal(1, "TX_PMA_MISSING_BITS: word ended after %0d slots", next_slot);
+            next_state = ref_state;
+            for (integer i = 0; i < 4; i++) begin
+                expected_word[i] = next_state[30];
+                next_state = step_bit(next_state);
+            end
+            if (clear) begin
+                ref_state = SEED;
+                expected_valid = 1'b0;
+            end else if (enable) begin
+                ref_state = next_state;
+                expected_valid = 1'b1;
+            end
+            next_slot = 0;
+            have_word = 1'b1;
+            checked_words++;
+        end
+        #0.000001;
+        if (dv !== expected_valid)
+            $fatal(1, "TX_PMA_VALID: expected=%b got=%b", expected_valid, dv);
+        if (nibble_dbg !== peek_word(ref_state))
+            $fatal(1, "TX_PMA_STATE: expected=%b got=%b", peek_word(ref_state), nibble_dbg);
+    end
+
+    task automatic sample_bit(input integer p);
+        logic got, wanted;
+        bit injected;
+        begin
+            // Sample before the derived word edge, including in the ph3 UI.
+            #(T / 10.0);
+            got = serial; // Four-state: X/Z must not collapse to a bit.
+            if (!rst_n) begin
+                if (got !== 1'b0 || dv !== 1'b0)
+                    $fatal(1, "TX_PMA_RESET: serial=%b valid=%b", got, dv);
+            end else if (have_word) begin
+                if (p != next_slot)
+                    $fatal(1, "TX_PMA_BIT_ORDER: expected slot=%0d got=%0d", next_slot, p);
+                wanted = expected_word[p];
+                injected = (inject_error || inject_x) && expected_valid && checked_bits == 127;
+                if (injected) got = inject_x ? 1'bx : ~got;
+                if (got !== wanted)
+                    $fatal(1, "TX_PMA_DATA: bit=%0d phase=%0d expected=%b got=%b injected=%0d",
+                           checked_bits, p, wanted, got, injected);
+                if (dv !== expected_valid)
+                    $fatal(1, "TX_PMA_VALID_SAMPLE: expected=%b got=%b", expected_valid, dv);
+                next_slot++;
+                all_bits++;
+                if (expected_valid) begin
+                    checked_bits++;
+                    phase_bits[p]++;
+                end
+            end
+        end
     endtask
 
-    // ---- DDR sampler -------------------------------------------------------
-    initial begin
-        bit_idx     = 0;
-        errors      = 0;
-        skew_errors = 0;
-        ref_state   = 31'h7FFF_FFFF;
-        for (int p = 0; p < 4; p++) begin
-            phase_errors[p] = 0;
-            max_skew[p]     = 0.0;
-        end
-        rst_n  = 1'b0;
-        enable = 1'b1;
-        clear  = 1'b0;
-        dco_en = 1'b1;                 // behavioral gen ignores it; real path needs it
+    bit timing_on = 1'b0;
+    integer raw_events = 0, last_phase = -1;
+    logic previous_level [0:3];
+    bit have_edge [0:3], have_rise [0:3];
+    real last_edge [0:3], last_rise [0:3], last_any_rise;
+    real gap_min [0:3], gap_max [0:3];
+    integer period_checks [0:3], high_checks [0:3], low_checks [0:3], gap_checks [0:3];
 
-        #RST_AT rst_n = 1'b1;
-
-        @(posedge clk_word);           // first PRBS nibble (seed) loads
-        @(posedge ph_obs[0]);          // first UI starts here
-
-        for (int unsigned i = 0; i < NBITS/2; i++) begin
-            @(posedge clk_ref); check_bit();   // even UI (ph0/ph2 slots)
-            @(negedge clk_ref); check_bit();   // odd  UI (ph1/ph3 slots)
-        end
-    end
-
-    // ---- Transition timing / inter-phase skew monitor -----------------------
-    real t_tr, dev, boundary;
-    int  k_tr, ph_tr;
-    always @(serial) begin
-        t_tr = $realtime;
-        if (t_tr >= BASE) begin
-            k_tr = $rtoi((t_tr - BASE) / 0.5 + 0.5);
-            boundary = BASE + 0.5 * k_tr;
-            dev = t_tr - boundary;
-            if (dev < 0.0) dev = -dev;
-            ph_tr = k_tr % 4;
-            if (dev > max_skew[ph_tr]) max_skew[ph_tr] = dev;
-            if (dev > 0.05) skew_errors++;
-        end
-    end
-
-    // ---- Report --------------------------------------------------------------
-    real worst, least, ip_skew;
-    initial begin
-        #500_000;
-        $display("[FATAL] TB timeout");
-        $finish;
-    end
-
-    always @(bit_idx) begin
-        if (bit_idx == NBITS) begin
-            worst = 0.0; least = 1e9;
-            for (int p = 0; p < 4; p++) begin
-                if (max_skew[p] > worst) worst = max_skew[p];
-                if (max_skew[p] < least) least = max_skew[p];
-            end
-            ip_skew = worst - least;
-            $display("==================================================");
-            $display("TB tx_prbs31_pma (behavioral tx_clk4, real-clock wiring)");
-            $display("  bits checked        : %0d", bit_idx);
-            $display("  bit errors          : %0d (BER %s)", errors,
-                     (errors == 0) ? "= 0 (error-free)" : "> 0");
-            $display("  per-phase errors    : ph0=%0d ph1=%0d ph2=%0d ph3=%0d",
-                     phase_errors[0], phase_errors[1],
-                     phase_errors[2], phase_errors[3]);
-            $display("  max |edge dev| / ph : ph0=%.3f ps ph1=%.3f ps ph2=%.3f ps ph3=%.3f ps",
-                     max_skew[0]*1000.0, max_skew[1]*1000.0,
-                     max_skew[2]*1000.0, max_skew[3]*1000.0);
-            $display("  inter-phase skew    : %.3f ps (behavioral 4-phase)", ip_skew*1000.0);
-            if (errors == 0 && skew_errors == 0)
-                $display("  RESULT: PASS");
-            else
-                $display("  RESULT: FAIL");
-            $display("==================================================");
-            $finish;
-        end
-    end
-
-`else
-    // =========================================================================
-    // MODE B: structural / oscillation check of the REAL PLL_MULTIPHASE_DCO
-    // path (macro elaborated with real clocking + two tx_clk4 measurements,
-    // one per phase mapping).
-    // =========================================================================
-    localparam real STAGE_DLY = 0.040;   // ns, matches the timed cells above
-    localparam real TOL_PS    = 60.0;    // 1.5 tap stages @40 ps: 0.5-stage tap
-                                         // quantization + observed duty asymmetry
-                                         // of the behavioral timed cells; the
-                                         // absolute quadrant error gets
-                                         // re-measured on the routed macro
-
-    logic        clk_word;               // present for the full macro path
-    logic        rst_n, enable, clear, dco_en;
-    logic        serial, dv;
-    logic [3:0]  nibble_dbg;
-
-    // Full macro, real clock inside: proves the REAL-clock path elaborates.
-    tx_prbs31_macro #(
-        .PRBS_SEED     (31'h7FFF_FFFF),
-        .USE_REAL_CLOCK(1'b1)
-    ) dut (
-        .clk_word  (clk_word),
-        .clk_ph    (4'b0),
-        .rst_n     (rst_n),
-        .enable    (enable),
-        .clear     (clear),
-        .dco_en    (dco_en),
-        .serial_out(serial),
-        .data_valid(dv),
-        .nibble_dbg(nibble_dbg)
-    );
-
-    initial begin
-        clk_word = 1'b0;
-        #0.25;
-        forever begin clk_word = 1'b1; #1.0; clk_word = 1'b0; #1.0; end
-    end
-    initial begin rst_n = 1'b0; enable = 1'b1; clear = 1'b0; dco_en = 1'b1; end
-
-    // Three real clock instances:
-    //   u_even / u_pair : released at 1.5 ns (after the first traversal has
-    //                     defined chain[NSTAGE]) -- both phase mappings
-    //                     measured on a running ring;
-    //   u_late          : held gated until 20 ns (long after settle), then
-    //                     released -- the travelling-wave ring (odd loop
-    //                     inversion, AND closure) must START from any
-    //                     release timing; the old even-inversion ring
-    //                     latched here.
-    // NOTE on sim X-waves: the initial X on chain[NSTAGE] is injected into
-    // the loop when DCO_EN rises while that node is still X, and circulates
-    // (nodes read X half of each period).  It is a zero-init artifact only:
-    // the DEFINED edges stay on the exact 2-traversal schedule.  All edge
-    // counters/monitors below therefore filter to clean 0->1 transitions.
-    logic       en_burst, en_late;
-    wire [3:0]  ph_even, ph_pair, ph_late;
-    wire        dco_e, dco_p, dco_l;
-
-    tx_clk4 #(.STEP(3), .CLOSE_LOAD(1), .USE_TAP_PAIR(1'b0)) u_even (
-        .DCO_EN(en_burst), .clk_ph(ph_even), .dco_out(dco_e), .dco_out_n());
-    tx_clk4 #(.STEP(3), .CLOSE_LOAD(1), .USE_TAP_PAIR(1'b1)) u_pair (
-        .DCO_EN(en_burst), .clk_ph(ph_pair), .dco_out(dco_p), .dco_out_n());
-    tx_clk4 #(.STEP(3), .CLOSE_LOAD(1), .USE_TAP_PAIR(1'b0)) u_late (
-        .DCO_EN(en_late), .clk_ph(ph_late), .dco_out(dco_l), .dco_out_n());
-
-    // clean 0->1 edge counters (X->1 does NOT count)
-    logic e_prev_e = 1'bx, e_prev_p = 1'bx, e_prev_l = 1'bx;
-    int unsigned e_cnt_e = 0, e_cnt_p = 0, e_cnt_l = 0;
-    real dco_e_last = 0.0, dco_e_prevt = 0.0;
-    always @(dco_e) begin
-        if (dco_e === 1'b1 && e_prev_e === 1'b0) begin
-            dco_e_prevt = dco_e_last;
-            dco_e_last  = $realtime;
-            e_cnt_e++;
-        end
-        e_prev_e = dco_e;
-    end
-    always @(dco_p) begin
-        if (dco_p === 1'b1 && e_prev_p === 1'b0) e_cnt_p++;
-        e_prev_p = dco_p;
-    end
-    always @(dco_l) begin
-        if (dco_l === 1'b1 && e_prev_l === 1'b0) e_cnt_l++;
-        e_prev_l = dco_l;
-    end
-
-    // ---- measurements -------------------------------------------------------
-    real T_dco, t0;
-    real cap_e [0:3], cap_p [0:3];
-    real off_e [0:3], off_p [0:3];
-    bit  cap_en = 1'b0;
-    logic [3:0] prev_e = 4'bx, prev_p = 4'bx;
-    real t_sync; bit sync_done = 1'b0;
-
-    generate
-        for (genvar g = 1; g < 4; g++) begin : g_mon   // g=0 syncs the window
-            always @(ph_even[g]) begin
-                if (cap_en && ph_even[g] === 1'b1 && prev_e[g] === 1'b0)
-                    cap_e[g] = $realtime;
-                prev_e[g] = ph_even[g];
-            end
-            always @(ph_pair[g]) begin
-                if (cap_en && ph_pair[g] === 1'b1 && prev_p[g] === 1'b0)
-                    cap_p[g] = $realtime;
-                prev_p[g] = ph_pair[g];
-            end
-        end
-    endgenerate
-    // capture-window sync on a clean ph_even[0] posedge
-    always @(ph_even[0]) begin
-        if (ph_even[0] === 1'b1 && prev_e[0] === 1'b0) begin
-            t_sync = $realtime; sync_done = 1'b1;
-        end
-        prev_e[0] = ph_even[0];
-    end
-
-    real dev_e, dev_p, worst_pair;
-    int  n_warn, base_l, late_edges;
-    bit  ok_gated, ok_run, ok_sustain, ok_period, ok_pair, ok_late;
-
-    initial begin
-        $display("---- TX real-clock structural check (timed cells, %0.0f ps/stage) ----",
-                 STAGE_DLY*1000.0);
-        rst_n = 1'b0; enable = 1'b0; clear = 1'b0; dco_en = 1'b1;
-        en_burst = 1'b0; en_late = 1'b0;
-
-        // 1) release u_even/u_pair at 1.5 ns (first traversal done at
-        //    26*0.04 = 1.04 ns: chain[NSTAGE] defined, no X injected)
-        #1.5 en_burst = 1'b1;
-
-        // 2) gated check on u_late (init X->value edge excluded by baseline)
-        #0.5;                           // t = 2 ns, startup fill settled
-        base_l = e_cnt_l;
-        #6;                             // t = 8 ns gated
-        ok_gated = (e_cnt_l == base_l);
-        $display("  gated DCO_EN=0 : %0d new edges 2..8 ns -> %s",
-                 e_cnt_l - base_l, ok_gated ? "OK (held off)" : "FAIL (oscillates)");
-
-        // 3) running ring (early release)
-        #2;                             // t = 10 ns (~3 periods at T~2.08 ns)
-        ok_run = (e_cnt_e >= 2);
-        $display("  early release  : %0d clean edges by 10 ns -> %s",
-                 e_cnt_e, ok_run ? "OK (oscillates)" : "FAIL (dead)");
-
-        // 4) DCO period from the last two clean posedges: travelling wave ->
-        //    TWO loop traversals per period, T = 2*(NSTAGE+1)*stage_dly.
-        T_dco = dco_e_last - dco_e_prevt;
-        ok_period = (T_dco > 1.5 && T_dco < 3.0);
-        $display("  DCO period     : %.3f ns (%.0f MHz) [expected %.3f ns = 2 x 26 stages x %0.0f ps] -> %s",
-                 T_dco, 1000.0/T_dco, 52*STAGE_DLY, STAGE_DLY*1000.0,
-                 ok_period ? "OK (travelling wave)" : "FAIL");
-
-        // 5) phase offsets of both mappings, < 1 period window
-        wait (sync_done);
-        #0.010;                        // clear the posedge timestep
-        cap_en = 1'b1;
-        t0 = t_sync;
-        #(T_dco * 0.9);                // first clean posedge per phase only
-        cap_en = 1'b0;
-        for (int p = 0; p < 4; p++) begin
-            off_e[p] = (p == 0) ? 0.0 : (cap_e[p] - t0);
-            off_p[p] = (p == 0) ? 0.0 : (cap_p[p] - t0);
-        end
-
-        $display("  even-tap mapping clk_ph[i]=PHASE[2i] offsets (ideal k*T/4 = %0.0f/%0.0f/%0.0f ps):",
-                 T_dco*250.0, T_dco*500.0, T_dco*750.0);
-        n_warn = 0;
-        for (int p = 1; p < 4; p++) begin
-            dev_e = off_e[p] - T_dco*p/4.0;
-            $display("    ph%0d: %0.1f ps = %0.1f deg (dev %+.1f ps)%s",
-                     p, off_e[p]*1000.0, off_e[p]/T_dco*360.0, dev_e*1000.0,
-                     ((dev_e < 0 ? -dev_e : dev_e) > TOL_PS/1000.0) ?
-                     "  <-- NOT 90-deg (even taps are 2*STEP = 6 stages apart, T/4 = 13)" : "");
-            if ((dev_e < 0 ? -dev_e : dev_e) > TOL_PS/1000.0) n_warn++;
-        end
-        if (n_warn == 0)
-            $display("  even-tap mapping IS the 0/90/180/270 set -> keep as default.");
-        else
-            $display("  [WARN] even-tap mapping is NOT a 90-deg set; see pma/tx_clk4.sv header.");
-
-        $display("  tap-pair mapping PHASE[0]/PHASE[4]+complement offsets:");
-        worst_pair = 0.0;
-        for (int p = 1; p < 4; p++) begin
-            dev_p = off_p[p] - T_dco*p/4.0;
-            if (dev_p < 0) dev_p = -dev_p;
-            if (dev_p > worst_pair) worst_pair = dev_p;
-            $display("    ph%0d: %0.1f ps = %0.1f deg (dev %+.1f ps)", p,
-                     off_p[p]*1000.0, off_p[p]/T_dco*360.0, dev_p*1000.0);
-        end
-        ok_pair = (worst_pair <= TOL_PS/1000.0);
-        $display("  tap-pair worst 90-deg deviation: %.1f ps (tol %.0f ps = 1.5 tap stages) -> %s",
-                 worst_pair*1000.0, TOL_PS, ok_pair ? "OK" : "FAIL");
-        // inter-phase GAP uniformity (what the mux actually feels):
+    task automatic record_edge(input integer p);
+        real now_ns, width, period_ns, gap;
         begin
-            real g, gmin, gmax;
-            gmin = 1e9; gmax = 0.0;
-            for (int p = 0; p < 4; p++) begin
-                g = (p == 0) ? (T_dco - off_p[3]) : (off_p[p] - off_p[p-1]);
-                if (g < gmin) gmin = g;
-                if (g > gmax) gmax = g;
+            raw_events++;
+            if (timing_on) begin
+                now_ns = $realtime;
+                if (ph_obs[p] !== 1'b0 && ph_obs[p] !== 1'b1)
+                    $fatal(1, "TX_PMA_CLOCK_X: phase=%0d", p);
+                if (have_edge[p]) begin
+                    if (previous_level[p] === ph_obs[p])
+                        $fatal(1, "TX_PMA_CLOCK_EDGE: phase=%0d", p);
+                    width = now_ns - last_edge[p];
+                    if (abs_real(width - T/2.0) > TIME_TOL)
+                        $fatal(1, "TX_PMA_WIDTH: phase=%0d level=%b width=%0.6f expected=%0.6f",
+                               p, previous_level[p], width, T/2.0);
+                    if (previous_level[p]) high_checks[p]++;
+                    else low_checks[p]++;
+                end
+                last_edge[p] = now_ns;
+                previous_level[p] = ph_obs[p];
+                have_edge[p] = 1'b1;
+                if (ph_obs[p] === 1'b1) begin
+                    if (have_rise[p]) begin
+                        period_ns = now_ns - last_rise[p];
+                        if (abs_real(period_ns - T) > TIME_TOL)
+                            $fatal(1, "TX_PMA_PERIOD: phase=%0d period=%0.6f expected=%0.6f", p, period_ns, T);
+                        period_checks[p]++;
+                    end
+                    if (last_phase >= 0) begin
+                        if (p != (last_phase + 1) % 4)
+                            $fatal(1, "TX_PMA_PHASE_ORDER: previous=%0d current=%0d", last_phase, p);
+                        gap = now_ns - last_any_rise;
+                        if (abs_real(gap - T/4.0) > GAP_TOL)
+                            $fatal(1, "TX_PMA_GAP: phase=%0d gap=%0.6f expected=%0.6f tolerance=%0.6f",
+                                   p, gap, T/4.0, GAP_TOL);
+                        if (gap < gap_min[p]) gap_min[p] = gap;
+                        if (gap > gap_max[p]) gap_max[p] = gap;
+                        gap_checks[p]++;
+                    end
+                    last_rise[p] = now_ns;
+                    have_rise[p] = 1'b1;
+                    last_any_rise = now_ns;
+                    last_phase = p;
+                end
             end
-            $display("  tap-pair inter-phase gaps   : %.1f..%.1f ps (spread %.1f ps, ideal %.1f)",
-                     gmin*1000.0, gmax*1000.0, (gmax-gmin)*1000.0, T_dco*250.0);
         end
+    endtask
 
-        // 6) LATE release on u_late (t = 20 ns, long after settle): the
-        //    travelling-wave ring has no DC-stable state and must start.
-        #(20000.0 - $realtime);
-        base_l = e_cnt_l;
-        en_late = 1'b1;
-        #10000;                         // +10 us (~4800 periods)
-        late_edges = e_cnt_l - base_l;
-        ok_late = (late_edges > 1000);
-        $display("  late release   : %0d new clean edges 20 ns..10.02 us (released AFTER settle) -> %s",
-                 late_edges, ok_late ?
-                 "OK (starts from any release timing -- latch risk resolved)" :
-                 "FAIL (dead)");
+    for (genvar p = 0; p < 4; p++) begin : g_check
+        always @(ph_obs[p]) record_edge(p);
+        always @(posedge ph_obs[p]) sample_bit(p);
+    end
 
-        // 7) sustained oscillation over a long window
-        #5000;                          // +5 us
-        ok_sustain = (e_cnt_e > 1000);
-        $display("  sustained      : %0d clean edges of u_even by ~15 us -> %s",
-                 e_cnt_e, ok_sustain ? "OK" : "FAIL");
+    task automatic start_timing;
+        begin
+            for (integer p = 0; p < 4; p++) begin
+                have_edge[p] = 1'b0;
+                have_rise[p] = 1'b0;
+            end
+            last_phase = -1;
+            timing_on = 1'b1;
+        end
+    endtask
 
-        $display("==================================================");
-        $display("TB tx_prbs31_pma structural (real PLL_MULTIPHASE_DCO path)");
-        $display("  real-clock macro elaborated : YES (dut with USE_REAL_CLOCK=1)");
-        if (ok_gated && ok_run && ok_sustain && ok_period && ok_pair && ok_late)
-            $display("  RESULT: PASS");
-        else
-            $display("  RESULT: FAIL");
-        $display("==================================================");
+    task automatic check_quiet(input real duration);
+        integer before_edges;
+        begin
+            before_edges = raw_events;
+            if ((^ph_obs) === 1'bx)
+                $fatal(1, "TX_PMA_GATED_X: phases=%b", ph_obs);
+            #duration;
+            if (raw_events != before_edges || clk_word !== 1'b0)
+                $fatal(1, "TX_PMA_GATED: clock activity while disabled");
+        end
+    endtask
+
+    // Controls change after the last sample, before the next word load.
+    task automatic word_boundary;
+        begin
+            @(posedge ph_obs[3]);
+            #(T * 0.11);
+        end
+    endtask
+
+    bit [7:0] scenarios_done = 8'b0;
+    integer stream_start;
+    real restarted_at;
+    initial begin
+        rst_n = 1'b0;
+        inject_error = $test$plusargs("INJECT_ERROR");
+        inject_x = $test$plusargs("INJECT_X");
+        force_timeout = $test$plusargs("FORCE_TIMEOUT");
+        if (NBITS <= 0 || `PMA_RATE_MHZ <= 0)
+            $fatal(1, "TX_PMA_CONFIG: NBITS and PMA_RATE_MHZ must be positive");
+        for (integer p = 0; p < 4; p++) begin
+            phase_bits[p] = 0;
+            period_checks[p] = 0;
+            high_checks[p] = 0;
+            low_checks[p] = 0;
+            gap_checks[p] = 0;
+            gap_min[p] = 1.0e30;
+            gap_max[p] = 0.0;
+        end
+        // Intentional stall before scenarios: only the named watchdog fires.
+        if (force_timeout) wait (!force_timeout);
+
+        #(3*T);
+        check_quiet(5*T);
+        scenarios_done[0] = 1'b1;
+
+        // Abort before the behavioral first edge; no stale delayed work may run.
+        dco_en = 1'b1;
+        #(T/32.0) dco_en = 1'b0;
+        #(3*T);
+        check_quiet(2*T);
+        scenarios_done[1] = 1'b1;
+
+        dco_en = 1'b1; // delayed enable, after the gated chain has settled
+        #(4*T);
+        start_timing();
+        word_boundary();
+        rst_n = 1'b1;
+        repeat (4) @(posedge clk_word);
+        word_boundary();
+        if (dv !== 1'b0) $fatal(1, "TX_PMA_DISABLED_START_VALID");
+        scenarios_done[2] = 1'b1;
+        enable = 1'b1;
+        stream_start = checked_bits;
+        wait (checked_bits - stream_start >= NBITS);
+        scenarios_done[3] = 1'b1;
+
+        word_boundary();
+        enable = 1'b0;
+        repeat (8) @(posedge clk_word);
+        word_boundary();
+        if (dv !== 1'b1) $fatal(1, "TX_PMA_ENABLE_HOLD_VALID");
+        enable = 1'b1;
+        repeat (8) @(posedge clk_word);
+        scenarios_done[4] = 1'b1;
+
+        word_boundary();
+        clear = 1'b1;
+        enable = 1'b0; // clear has priority even when disabled
+        repeat (3) @(posedge clk_word);
+        word_boundary();
+        if (dv !== 1'b0) $fatal(1, "TX_PMA_CLEAR_VALID");
+        clear = 1'b0;
+        repeat (4) @(posedge clk_word);
+        word_boundary();
+        if (dv !== 1'b0) $fatal(1, "TX_PMA_CLEAR_HOLD_VALID");
+        enable = 1'b1;
+        repeat (16) @(posedge clk_word);
+        word_boundary();
+        clear = 1'b1; // also check clear priority over an asserted enable
+        repeat (2) @(posedge clk_word);
+        word_boundary();
+        clear = 1'b0;
+        repeat (16) @(posedge clk_word);
+        scenarios_done[5] = 1'b1;
+
+        word_boundary();
+        rst_n = 1'b0;
+        #(T/100.0);
+        if (serial !== 1'b0 || dv !== 1'b0)
+            $fatal(1, "TX_PMA_ASYNC_RESET");
+        repeat (3) @(posedge clk_word);
+        word_boundary();
+        rst_n = 1'b1;
+        repeat (16) @(posedge clk_word);
+        scenarios_done[6] = 1'b1;
+
+        // Async ring gating can truncate a UI: hold reset across stop/start.
+        // The reference reseeds only on this explicit reset (or clear), never
+        // by searching for a matching PRBS word after a missing/repeated bit.
+        word_boundary();
+        rst_n = 1'b0;
+        enable = 1'b0;
+        timing_on = 1'b0;
+        dco_en = 1'b0;
+        #(3*T);
+        check_quiet(4*T);
+        dco_en = 1'b1;
+        #(T/32.0) dco_en = 1'b0;
+        #(T/32.0);
+        restarted_at = $realtime;
+        dco_en = 1'b1;
+`ifdef TX_CLK4_BEHAVIORAL
+        @(posedge ph_obs[0]);
+        if (abs_real($realtime - restarted_at - T/4.0) > TIME_TOL)
+            $fatal(1, "TX_PMA_RESTART_EPOCH: stale behavioral edge");
+`endif
+        #(4*T);
+        start_timing();
+        word_boundary();
+        rst_n = 1'b1;
+        enable = 1'b1;
+        repeat (256) @(posedge clk_word);
+        word_boundary();
+        scenarios_done[7] = 1'b1;
+
+        if (checked_bits == 0 || checked_bits < NBITS || scenarios_done !== 8'hff || next_slot != 4)
+            $fatal(1, "TX_PMA_INCOMPLETE: bits=%0d scenarios=%h slots=%0d", checked_bits, scenarios_done, next_slot);
+        for (integer p = 0; p < 4; p++) begin
+            if (phase_bits[p] == 0 || period_checks[p] < 10 ||
+                high_checks[p] < 10 || low_checks[p] < 10 || gap_checks[p] < 10)
+                $fatal(1, "TX_PMA_COVERAGE: phase=%0d", p);
+            $display("ph%0d: bits=%0d periods=%0d high=%0d low=%0d gap=%0.6f..%0.6f ns",
+                     p, phase_bits[p], period_checks[p], high_checks[p], low_checks[p], gap_min[p], gap_max[p]);
+        end
+        $display("PASS: tb_tx_prbs31_pma mode=%s rate=%0dMHz checked_bits=%0d all_bits=%0d words=%0d scenarios=%h",
+                 MODE, `PMA_RATE_MHZ, checked_bits, all_bits, checked_words, scenarios_done);
         $finish;
     end
 
     initial begin
-        #100_000;
-        $display("[FATAL] structural TB timeout");
-        $finish;
+        #(T * ($test$plusargs("FORCE_TIMEOUT") ? 20 : NBITS + 1000));
+        $fatal(1, "TX_PMA_WATCHDOG: bits=%0d scenarios=%h", checked_bits, scenarios_done);
     end
-`endif
-
 endmodule
+`default_nettype wire

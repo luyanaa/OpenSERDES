@@ -83,12 +83,13 @@ def _compile_tb(chain: str = "cdr", data_width: int = 8,
         sources = ([TB_CDR, *rtl_sources] if rtl_sources else
                    [TB_CDR, *CDR_SOURCES])
     if binary.exists() and all(
-        src.stat().st_mtime <= binary.stat().st_mtime for src in sources
+        src.stat().st_mtime <= binary.stat().st_mtime for src in (Path(__file__), *sources)
     ):
         return binary
     if shutil.which("iverilog") is None:
         raise RuntimeError("iverilog is required for the RTL jitter harness")
-    cmd = ["iverilog", "-g2012", "-Wall", "-o", str(binary), *map(str, sources)]
+    cmd = ["iverilog", "-g2012", "-Wall", "-s", sources[0].stem,
+           "-o", str(binary), *map(str, sources)]
     if chain == "rx":
         cmd[1:1] = ["-Ptb_rx_jtol.DATA_WIDTH=" + str(data_width),
                     "-Ptb_rx_jtol.WORDS=" + str(words),

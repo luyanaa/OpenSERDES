@@ -85,46 +85,46 @@ $(SV2V_RTL): $(RTL) | $(BUILD)
 	$(SV2V) $(RTL) > $@
 
 $(BUILD)/tb_serializer_lsb: tb/tb_serializer.sv rtl/serializer.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -DTB_LSB_FIRST=1 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -DTB_LSB_FIRST=1 -o $@ $^
 
 $(BUILD)/tb_serializer_msb: tb/tb_serializer.sv rtl/serializer.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -DTB_LSB_FIRST=0 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -DTB_LSB_FIRST=0 -o $@ $^
 
 $(BUILD)/tb_serializer_capture: tb/tb_serializer.sv rtl/serializer.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -DTB_LSB_FIRST=1 -DTB_CAPTURE_MODE=1 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -DTB_LSB_FIRST=1 -DTB_CAPTURE_MODE=1 -o $@ $^
 
 $(BUILD)/tb_serializer_onehot: tb/tb_serializer.sv rtl/serializer.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -DTB_LSB_FIRST=1 -DTB_WORD_ONEHOT=1 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -DTB_LSB_FIRST=1 -DTB_WORD_ONEHOT=1 -o $@ $^
 
 $(BUILD)/tb_serializer_capture_wide: tb/tb_serializer.sv rtl/serializer.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -DTB_LSB_FIRST=1 -DTB_CAPTURE_MODE=1 -Ptb_serializer.WORDS=8 -Ptb_serializer.DATA_WIDTH=8 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -DTB_LSB_FIRST=1 -DTB_CAPTURE_MODE=1 -Ptb_serializer.WORDS=8 -Ptb_serializer.DATA_WIDTH=8 -o $@ $^
 
 $(BUILD)/tb_serializer_stream: tb/tb_serializer_stream.sv rtl/serializer_stream.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_serializer_stream_cont: tb/tb_serializer_stream_cont.sv rtl/serializer_stream.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_serializer_hier_2to1: tb/tb_serializer_hier_2to1.sv rtl/serializer_stream.sv rtl/serializer_hier_2to1.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_serializer_half_rate: tb/tb_serializer_half_rate.sv rtl/serializer_stream.sv rtl/serializer_half_rate.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_serializer_pingpong: tb/tb_serializer_pingpong.sv rtl/serializer_pingpong.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_cdr_bang_bang: tb/tb_cdr_bang_bang.sv rtl/cdr_sync.sv rtl/cdr_bang_bang.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_cdr_phase_offset: tb/tb_cdr_phase_offset.sv rtl/cdr_sync.sv rtl/cdr_bang_bang.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_cdr_leak: tb/tb_cdr_leak.sv rtl/cdr_sync.sv rtl/cdr_bang_bang.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_cdr_multiphase: tb/tb_cdr_multiphase.sv rtl/cdr_multiphase.sv tb/dll_sampler_model.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 # The endpoint test compiles the package the generator emits, not the hand-
 # written parameters of tb_cdr_bang_bang, so the delivered RTL is the thing
@@ -135,19 +135,19 @@ $(BANG_BANG_GEN)/rtl/serdes_rx_digital.sv: spec/bang_bang_4x.yaml scripts/gen_ip
 	$(PYTHON) scripts/gen_ip.py --spec spec/bang_bang_4x.yaml --out $(BANG_BANG_GEN) --force --ppa-db $(PPA_DB) $(GEN_FLAGS)
 
 $(BUILD)/tb_rx_endpoint_cdr: tb/tb_rx_endpoint_cdr.sv $(BANG_BANG_GEN)/rtl/serdes_rx_digital.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -I$(BANG_BANG_GEN)/rtl -o $@ tb/tb_rx_endpoint_cdr.sv $(BANG_BANG_GEN)/rtl/*.sv
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -I$(BANG_BANG_GEN)/rtl -o $@ tb/tb_rx_endpoint_cdr.sv $(BANG_BANG_GEN)/rtl/*.sv
 
 $(BUILD)/tb_rx_endpoint_dll: tb/tb_rx_endpoint_dll.sv tb/dll_sampler_model.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_dll_sampler: tb/tb_dll_sampler.sv tb/dll_sampler_model.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_deserializer_half_rate: tb/tb_deserializer_half_rate.sv rtl/deserializer_half_rate.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_receiver_pair_sampler: tb/tb_receiver_pair_sampler.sv rtl/receiver_pair_sampler.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 RAW_PCS_RTL := rtl/serdes_raw_pcs_top.sv rtl/serializer_stream.sv \
                rtl/serdes_rx_digital.sv rtl/reset_sync.sv rtl/receiver_sampler.sv \
@@ -159,178 +159,178 @@ PIPE_RTL := rtl/serdes_pipe_lite_top.sv rtl/pipe_elastic_buffer.sv \
             rtl/encoder_8b10b.sv rtl/decoder_8b10b.sv $(RAW_PCS_RTL)
 
 $(BUILD)/tb_pipe_elastic_buffer: tb/tb_pipe_elastic_buffer.sv rtl/pipe_elastic_buffer.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_pipe_lite: tb/tb_pipe_lite.sv $(PIPE_RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_raw_pcs: tb/tb_raw_pcs.sv $(RAW_PCS_RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -Ptb_raw_pcs.DATA_WIDTH=16 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -Ptb_raw_pcs.DATA_WIDTH=16 -o $@ $^
 
 $(BUILD)/tb_raw_pcs_32: tb/tb_raw_pcs.sv $(RAW_PCS_RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -Ptb_raw_pcs.DATA_WIDTH=32 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -Ptb_raw_pcs.DATA_WIDTH=32 -o $@ $^
 
 $(BUILD)/tb_rx_half_rate: tb/tb_rx_half_rate.sv rtl/reset_sync.sv rtl/cdc_sync.sv rtl/receiver_sampler.sv rtl/comma_align.sv rtl/rx_pair_align.sv rtl/deserializer_half_rate.sv rtl/serdes_rx_half_rate_digital.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_rx_half_rate_32: tb/tb_rx_half_rate.sv rtl/reset_sync.sv rtl/cdc_sync.sv rtl/receiver_sampler.sv rtl/comma_align.sv rtl/rx_pair_align.sv rtl/deserializer_half_rate.sv rtl/serdes_rx_half_rate_digital.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -Ptb_rx_half_rate.DATA_WIDTH=32 -Ptb_rx_half_rate.WORDS=8 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -Ptb_rx_half_rate.DATA_WIDTH=32 -Ptb_rx_half_rate.WORDS=8 -o $@ $^
 
 $(BUILD)/tb_deserializer_lsb: tb/tb_deserializer.sv rtl/deserializer_word.sv rtl/deserializer.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -DTB_LSB_FIRST=1 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -DTB_LSB_FIRST=1 -o $@ $^
 
 $(BUILD)/tb_deserializer_msb: tb/tb_deserializer.sv rtl/deserializer_word.sv rtl/deserializer.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -DTB_LSB_FIRST=0 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -DTB_LSB_FIRST=0 -o $@ $^
 
 $(BUILD)/tb_serdes_loopback_lsb: tb/tb_serdes_loopback.sv rtl/serializer.sv rtl/deserializer_word.sv rtl/deserializer.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -DTB_LSB_FIRST=1 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -DTB_LSB_FIRST=1 -o $@ $^
 
 $(BUILD)/tb_serdes_loopback_msb: tb/tb_serdes_loopback.sv rtl/serializer.sv rtl/deserializer_word.sv rtl/deserializer.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -DTB_LSB_FIRST=0 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -DTB_LSB_FIRST=0 -o $@ $^
 
 $(BUILD)/tb_serdes_default: tb/tb_serdes_default.sv rtl/serializer.sv rtl/deserializer_word.sv rtl/deserializer.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_serdes_channel: tb/tb_serdes_channel.sv tb/channel_model.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_channel: tb/tb_channel.sv tb/channel_model.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_cdr: tb/tb_cdr.sv rtl/cdr_oversampling.sv rtl/cdr_sync.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_cdr_adaptive: tb/tb_cdr_adaptive.sv rtl/cdr_adaptive.sv rtl/cdr_sync.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_frame_sync: tb/tb_frame_sync.sv rtl/comma_align.sv rtl/deserializer.sv rtl/deserializer_word.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_cdr_bypass: tb/tb_cdr_bypass.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_compat_legacy: tb/tb_compat_legacy.sv rtl/serializer.sv rtl/deserializer_word.sv rtl/deserializer.sv rtl/compat/serializer_unit_cell_1.v rtl/compat/deserialiser_unit_cell_1.v | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_compat_port_order: tb/tb_compat_port_order.sv rtl/serializer.sv rtl/deserializer_word.sv rtl/deserializer.sv rtl/compat/serializer_unit_cell_1.v rtl/compat/deserialiser_unit_cell_1.v | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_apb_csr: tb/tb_apb_csr.sv rtl/apb_csr.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_link_training_fsm: tb/tb_link_training_fsm.sv rtl/link_training_fsm.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_serdes_training: tb/tb_serdes_training.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_serdes_training_loop: tb/tb_serdes_training_loop.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_serdes_training_loop_adapt: tb/tb_serdes_training_loop.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -DTB_CDR_MODE=1 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -DTB_CDR_MODE=1 -o $@ $^
 
 $(BUILD)/tb_crc_frame: tb/tb_crc_frame.sv rtl/crc_frame.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_axis_crc: tb/tb_axis_crc.sv rtl/axis_crc_inserter.sv rtl/axis_crc_checker.sv rtl/crc_frame.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_axis_crc_saf: tb/tb_axis_crc_saf.sv rtl/axis_crc_inserter.sv rtl/axis_crc_checker.sv rtl/crc_frame.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_8b10b: tb/tb_8b10b.sv rtl/encoder_8b10b.sv rtl/decoder_8b10b.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_64b66b: tb/tb_64b66b.sv rtl/pcs_64b66b.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_64b66b_gearbox: tb/tb_64b66b_gearbox.sv rtl/pcs_64b66b.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_64b66b_rx: tb/tb_64b66b_rx.sv rtl/pcs_64b66b_rx_gearbox.sv rtl/pcs_64b66b_ctrl_decode.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_64b66b_top: tb/tb_64b66b_top.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_pcs_8b10b: tb/tb_pcs_8b10b.sv rtl/pcs_8b10b_tx.sv rtl/pcs_8b10b_rx.sv rtl/encoder_8b10b.sv rtl/decoder_8b10b.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_pcs_comma_lock: tb/tb_pcs_comma_lock.sv rtl/pcs_8b10b_comma.sv rtl/pcs_64b66b_lock.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_pcs_8b10b_realign: tb/tb_pcs_8b10b_realign.sv rtl/pcs_8b10b_tx.sv rtl/pcs_8b10b_rx.sv rtl/encoder_8b10b.sv rtl/decoder_8b10b.sv rtl/pcs_8b10b_comma.sv rtl/deserializer.sv rtl/deserializer_word.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_pcs_serial_e2e: tb/tb_pcs_serial_e2e.sv tb/channel_model.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_8b10b_kcodes: tb/tb_8b10b_kcodes.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_soc_cdc_training: tb/tb_soc_cdc_training.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_soc_cdc_crc: tb/tb_soc_cdc_crc.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_soc_cdc_word_bist: tb/tb_soc_cdc_word_bist.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_soc_cdc_8b10b: tb/tb_soc_cdc_8b10b.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_axis_frame_packetizer: tb/tb_axis_frame_packetizer.sv rtl/axis_frame_packetizer.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_crc_tx_endpoint: tb/tb_crc_tx_endpoint.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_crc_rx_endpoint: tb/tb_crc_rx_endpoint.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_async_fifo: tb/tb_async_fifo.sv rtl/async_fifo.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_axis_tx_adapter: tb/tb_axis_tx_adapter.sv rtl/axis_tx_adapter.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_axis_rx_adapter: tb/tb_axis_rx_adapter.sv rtl/axis_rx_adapter.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_serdes_tx_axis: tb/tb_serdes_tx_axis.sv rtl/serdes_tx_axis_digital.sv rtl/axis_tx_adapter.sv rtl/serializer_stream.sv rtl/reset_sync.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_serdes_rx_axis: tb/tb_serdes_rx_axis.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_prbs_7: tb/tb_prbs.sv rtl/prbs_gen.sv rtl/prbs_check.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -Ptb_prbs.WIDTH=7 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -Ptb_prbs.WIDTH=7 -o $@ $^
 
 $(BUILD)/tb_prbs_15: tb/tb_prbs.sv rtl/prbs_gen.sv rtl/prbs_check.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -Ptb_prbs.WIDTH=15 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -Ptb_prbs.WIDTH=15 -o $@ $^
 
 $(BUILD)/tb_prbs_31: tb/tb_prbs.sv rtl/prbs_gen.sv rtl/prbs_check.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -Ptb_prbs.WIDTH=31 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -Ptb_prbs.WIDTH=31 -o $@ $^
 
 $(BUILD)/tb_serdes_soc_wrapper: tb/tb_serdes_soc_wrapper.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_serdes_soc_cdc_wrapper: tb/tb_serdes_soc_cdc_wrapper.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_serdes_bist_7: tb/tb_serdes_bist.sv rtl/serdes_bist.sv rtl/prbs_gen.sv rtl/prbs_check.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -Ptb_serdes_bist.WIDTH=7 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -Ptb_serdes_bist.WIDTH=7 -o $@ $^
 
 $(BUILD)/tb_serdes_bist_15: tb/tb_serdes_bist.sv rtl/serdes_bist.sv rtl/prbs_gen.sv rtl/prbs_check.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -Ptb_serdes_bist.WIDTH=15 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -Ptb_serdes_bist.WIDTH=15 -o $@ $^
 
 $(BUILD)/tb_serdes_bist_31: tb/tb_serdes_bist.sv rtl/serdes_bist.sv rtl/prbs_gen.sv rtl/prbs_check.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -Ptb_serdes_bist.WIDTH=31 -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -Ptb_serdes_bist.WIDTH=31 -o $@ $^
 
 $(BUILD)/tb_lane_deskew: tb/tb_lane_deskew.sv rtl/lane_deskew.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 # Jitter / phase reference model: the RTL twin of
 # verification/channel/phase_model.py.  The vector file is generated by the
@@ -338,7 +338,7 @@ $(BUILD)/tb_lane_deskew: tb/tb_lane_deskew.sv rtl/lane_deskew.sv | $(BUILD)
 PHASE_VEC := $(BUILD)/phase_model/vec
 
 $(BUILD)/tb_phase_model: tb/tb_phase_model.sv tb/jitter_clock.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 phase-model-vector: | $(BUILD)
 	mkdir -p $(BUILD)/phase_model
@@ -368,40 +368,40 @@ phase-model-rtl: $(BUILD)/tb_phase_model phase-model-vector
 
 $(BUILD)/tb_wb_apb_bridge: tb/tb_wb_apb_bridge.sv rtl/wb_apb_bridge.sv \
 		rtl/apb_csr.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_wb_axis_fifo: tb/tb_wb_axis_fifo.sv rtl/wb_axis_fifo.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_link_health: tb/tb_link_health.sv rtl/link_watchdog.sv \
 		rtl/saturating_counter.sv rtl/clock_cycles.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_tx_ctrl_align: tb/tb_tx_ctrl_align.sv rtl/tx_ctrl_align.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_8b10b_rx_protocol: tb/tb_8b10b_rx_protocol.sv rtl/pcs_8b10b_stream.sv \
 		rtl/pcs_8b10b_tx.sv rtl/pcs_8b10b_rx.sv rtl/encoder_8b10b.sv \
 		rtl/decoder_8b10b.sv rtl/pcs_8b10b_comma.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_soc_cdc_packetizer: tb/tb_soc_cdc_packetizer.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_lane_width: tb/tb_lane_width.sv rtl/lane_width_negotiator.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_multilane_width: tb/tb_multilane_width.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_multilane_axis: tb/tb_multilane_axis.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_multilane_top: tb/tb_multilane_top.sv $(RTL) | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 $(BUILD)/tb_serdes_bist_word: tb/tb_serdes_bist_word.sv rtl/prbs_word_gen.sv rtl/prbs_word_check.sv rtl/serializer_stream.sv rtl/deserializer.sv rtl/deserializer_word.sv | $(BUILD)
-	$(IVERILOG) -g2012 -Wall -o $@ $^
+	$(IVERILOG) -g2012 -Wall -s $(basename $(notdir $<)) -o $@ $^
 
 SIM_BINS := $(BUILD)/tb_serializer_lsb $(BUILD)/tb_serializer_msb \
             $(BUILD)/tb_serializer_capture $(BUILD)/tb_serializer_onehot \
@@ -447,7 +447,11 @@ SIM_BINS := $(BUILD)/tb_serializer_lsb $(BUILD)/tb_serializer_msb \
             $(BUILD)/tb_link_health $(BUILD)/tb_tx_ctrl_align \
             $(BUILD)/tb_8b10b_rx_protocol
 
-sim: $(SIM_BINS)
+.PHONY: sim-pma
+sim-pma:
+	IVERILOG="$(IVERILOG)" VVP="$(VVP)" $(PYTHON) -m unittest verification.tests.test_pma -v
+
+sim: $(SIM_BINS) sim-pma
 	$(VVP) $(BUILD)/tb_serializer_lsb
 	$(VVP) $(BUILD)/tb_serializer_msb
 	$(VVP) $(BUILD)/tb_serializer_capture

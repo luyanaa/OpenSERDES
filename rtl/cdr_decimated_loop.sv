@@ -39,7 +39,7 @@
 //     2^LEAK_UI_BITS UIs without a transition still leak one LSB, and
 //     LOCK_STALE_BITS UIs still assert lock_stale.
 //   * LOCK_EDGES counts windows that carried a vote (lock budget in UI is
-//     LOCK_EDGES * DECIM).
+//     LOCK_EDGES * DECIM): vote-activity qualification, not phase convergence.
 //
 // PIPELINED LOOP (CLK_FOLLOW = 1)
 // -------------------------------
@@ -192,6 +192,7 @@ module cdr_decimated_loop #(
     // Window net sign: early (positive) must DELAY the sampling phase.
     reg signed [1:0]       sgn_q;           // +1 / 0 / -1 of the last window
     reg                    any_q;           // that window carried a vote
+    reg                    decision_valid_q;
 
     wire signed [VS_W-1:0] s = vote_sum_c;  // decision input (registered out)
     wire                   vote_pos = (s > 0);
@@ -337,6 +338,7 @@ module cdr_decimated_loop #(
             win_vote_q  <= 1'b0;
             sgn_q       <= 2'sd0;
             any_q       <= 1'b0;
+            decision_valid_q <= 1'b0;
             freq_q      <= '0;
             kick_q      <= '0;
             r_q         <= {phase_init, FREQ_FRAC'(0)};
@@ -350,7 +352,7 @@ module cdr_decimated_loop #(
             lock_q      <= 1'b0;
             stale_q     <= 1'b0;
         end else if (!enable) begin
-            // idle
+            slip_evt_q <= 1'b0;
         end else if (CLK_FOLLOW) begin
             // --------------------------------------------------------
             // PIPELINED path (Stage-B / external-clock closure).
@@ -372,27 +374,30 @@ module cdr_decimated_loop #(
                 // Stage (b): bang-bang decision on the window's net sign.
                 sgn_q <= vote_pos ? 2'sd1 : vote_neg ? -2'sd1 : 2'sd0;
                 any_q <= win_any;
+                decision_valid_q <= 1'b1;
 
                 // Stage (c): integral update from the PREVIOUS window's
                 // decision (one registered add + clamp).
-                if (any_q) begin
+                if (decision_valid_q && any_q) begin
                     freq_q <= freq_next;
                     kick_q <= kick_next;      // kicks only after vote windows
+                    stale_cnt_q <= '0;
+                    leak_cnt_q  <= '0;
+                    stale_q     <= 1'b0;
                     if (lock_cnt_q != LOCK_MAX)
                         lock_cnt_q <= lock_cnt_q + 1'b1;
-                    if (!lock_q && (lock_cnt_q >= LOCK_MAX))
+                    if (!lock_q && ((LOCK_EDGES <= 1) ||
+                                   (lock_cnt_q == LOCK_W'(LOCK_EDGES - 1))))
                         lock_q <= 1'b1;
-                end else begin
+                end else if (decision_valid_q) begin
                     // Vote-less window: drought counters.  The thresholds are
                     // in windows, scaled so the per-UI rate matches
                     // cdr_bang_bang (LEAK_WBITS / STALE_WBITS).
                     kick_q <= '0;             // kick cleared after one window
-                    if (STALE_WBITS == 0) begin
-                        stale_cnt_q <= '0;
+                    if (STALE_WBITS == 0 || stale_cnt_q == STALE_MAX) begin
                         stale_q     <= 1'b1;
-                    end else if (stale_cnt_q == STALE_MAX) begin
-                        stale_cnt_q <= '0;
-                        stale_q     <= 1'b1;
+                        lock_q      <= 1'b0;
+                        lock_cnt_q  <= '0;
                     end else begin
                         stale_cnt_q <= stale_cnt_q + 1'b1;
                     end
@@ -482,20 +487,22 @@ module cdr_decimated_loop #(
 
                     kick_q     <= vote_pos ? KP : vote_neg ? -KP : FW'(0);
                     r_q        <= r_next;
+                    stale_cnt_q <= '0;
+                    leak_cnt_q  <= '0;
+                    stale_q     <= 1'b0;
                     if (lock_cnt_q != LOCK_MAX)
                         lock_cnt_q <= lock_cnt_q + 1'b1;
-                    if (!lock_q && (lock_cnt_q >= LOCK_MAX))
+                    if (!lock_q && ((LOCK_EDGES <= 1) ||
+                                   (lock_cnt_q == LOCK_W'(LOCK_EDGES - 1))))
                         lock_q <= 1'b1;
                 end else begin
                     // Vote-less window: drought counters.  The thresholds are
                     // in windows, scaled so the per-UI rate matches
                     // cdr_bang_bang (LEAK_WBITS / STALE_WBITS).
-                    if (STALE_WBITS == 0) begin
-                        stale_cnt_q <= '0;
+                    if (STALE_WBITS == 0 || stale_cnt_q == STALE_MAX) begin
                         stale_q     <= 1'b1;
-                    end else if (stale_cnt_q == STALE_MAX) begin
-                        stale_cnt_q <= '0;
-                        stale_q     <= 1'b1;
+                        lock_q      <= 1'b0;
+                        lock_cnt_q  <= '0;
                     end else begin
                         stale_cnt_q <= stale_cnt_q + 1'b1;
                     end

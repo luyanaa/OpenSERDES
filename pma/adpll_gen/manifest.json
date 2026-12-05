@@ -1,0 +1,31 @@
+{
+  "upstream_repository": "git@github.com:luyanaa/adpll_gen.git",
+  "upstream_revision": "f3ca9223c6b6f0db030b7f33119322090b93fab8",
+  "upstream_worktree_clean": true,
+  "source": {
+    "upstream_path": "src/pll_multiphase_dco.v",
+    "vendored_path": "pll_multiphase_dco.v",
+    "sha256": "9bd030ad82d9e2b7fccf8e15aabf794e5f68031b2a09bcdf0f009bb8777aca23",
+    "modified": false
+  },
+  "license": {
+    "spdx": "Apache-2.0",
+    "upstream_path": "LICENSE",
+    "vendored_path": "LICENSE",
+    "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "upstream_notice_present": false
+  },
+  "simulation": {
+    "cell_models": "tb/pll_cells_timed.v (repository root relative)",
+    "rate_macro": "PMA_RATE_MHZ (default 500)",
+    "geometry": "PH_W=3, STEP=6, NSTAGE_ADJ=2: 22 INVX4 stages and an inverting NAND closure",
+    "nominal_delay": "INV=1000/(48*PMA_RATE_MHZ) ns; NAND=2*INV; nominal period=1000/PMA_RATE_MHZ ns",
+    "limitations": [
+      "Fixed-delay digital structural regression only, not analog frequency, tuning, jitter, loading, startup robustness, or PVT signoff.",
+      "Coarse/fine capacitor banks and decap are undriven load-only placeholders with no electrical effect; CLOSE_LOAD does not alter timing.",
+      "Tap buffers retain nonzero delay: lower phases use two inverters, upper phases one, producing one-inverter interphase skew.",
+      "Weak startup pullup does not override a driven NAND; initialize with DCO_EN low long enough for the chain to settle before enabling.",
+      "The unchanged upstream source includes historical geometry comments; the instantiated geometry above and structural connectivity govern this regression."
+    ]
+  }
+}
