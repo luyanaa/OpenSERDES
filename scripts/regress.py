@@ -691,7 +691,7 @@ def main() -> int:
     signoff_total, signoff_failed = run_signoff_checks()
     pma = subprocess.run(
         [sys.executable, "-m", "unittest", "verification.tests.test_pma", "-v"],
-        cwd=ROOT, timeout=600)
+        cwd=ROOT, timeout=900)
     total = len(CASES) + gen_total + ep_total + signoff_total + 1
     failures += gen_failed + ep_failed + signoff_failed + int(pma.returncode != 0)
     print(f"\n{total - failures}/{total} regression cases passed")

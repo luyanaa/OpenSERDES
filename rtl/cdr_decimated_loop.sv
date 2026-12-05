@@ -166,6 +166,7 @@ module cdr_decimated_loop #(
     localparam logic signed [FW-1:0] FMAX = FW'((CLK_FOLLOW) ? (1 << (FREQ_FRAC - 4))
                                                              : (1 << (FREQ_FRAC - 1)));
     localparam logic signed [FW-1:0] FMIN = -FMAX;
+    localparam int FSW = 1 + $clog2({1'b0, FMAX} + 1'b1);
     localparam int LOCK_W  = (LOCK_EDGES <= 1) ? 1 : $clog2(LOCK_EDGES + 1);
     localparam bit LEAK_ON = (LEAK_UI_BITS >= 0);
     // Preserve the per-UI leak/stale rates across decimation.
@@ -199,7 +200,9 @@ module cdr_decimated_loop #(
     wire                   vote_neg = (s < 0);
 
     // ---- stage (c): integral update (registered one window later) ----------
-    reg signed [FW-1:0]    freq_q;          // delay correction, taps/window
+    reg signed [FSW-1:0]   freq_q;
+    // Preserve FW-wide overflow and signed arithmetic independently of storage.
+    wire signed [FW-1:0]   freq_wide = {{(FW-FSW){freq_q[FSW-1]}}, freq_q};
     reg signed [FW-1:0]    kick_q;          // one-window proportional kick
     reg [LOCK_W-1:0]       lock_cnt_q;
     reg [LEAK_W-1:0]       leak_cnt_q;
@@ -212,18 +215,18 @@ module cdr_decimated_loop #(
     wire signed [FW-1:0] dfreq = (KI == 1) ? FW'(sgn_q)
                                            : (sgn_q > 0) ? KI_S
                                            : (sgn_q < 0) ? -KI_S : FW'(0);
-    wire signed [FW-1:0] freq_next = (freq_q + dfreq > FMAX) ? FMAX
-                                   : (freq_q + dfreq < FMIN) ? FMIN
-                                   : freq_q + dfreq;
+    wire signed [FW-1:0] freq_next = (freq_wide + dfreq > FMAX) ? FMAX
+                                   : (freq_wide + dfreq < FMIN) ? FMIN
+                                   : freq_wide + dfreq;
     wire signed [FW-1:0] kick_next = (sgn_q > 0) ? KP : (sgn_q < 0) ? -KP : FW'(0);
 
     // Legacy (rotator-mode) integral increment, from THIS window's net sign
     // -- identical to the pre-pipeline always_comb, clamp included.
     wire signed [FW-1:0] dfreq_l = (KI == 1) ? FW'((vote_pos) ? 2'sd1 : (vote_neg) ? -2'sd1 : 2'sd0)
                                  : (vote_pos) ? KI_S : (vote_neg) ? -KI_S : FW'(0);
-    wire signed [FW-1:0] freq_next_l = (freq_q + dfreq_l > FMAX) ? FMAX
-                                     : (freq_q + dfreq_l < FMIN) ? FMIN
-                                     : freq_q + dfreq_l;
+    wire signed [FW-1:0] freq_next_l = (freq_wide + dfreq_l > FMAX) ? FMAX
+                                     : (freq_wide + dfreq_l < FMIN) ? FMIN
+                                     : freq_wide + dfreq_l;
 
     // ---- stage (d): phase word / r_next ------------------------------------
     reg [RW-1:0]           r_q;             // {frac, tap} rotation accumulator
@@ -241,7 +244,7 @@ module cdr_decimated_loop #(
     // is intended.  In the pipelined path freq_q/kick_q are the stage-(c)
     // registered values (one window behind the decision) -- one registered
     // add per stage, never the whole chain.
-    wire signed [FW:0]  r_step = $signed({freq_q[FW-1], freq_q})
+    wire signed [FW:0]  r_step = $signed({freq_wide[FW-1], freq_wide})
                                + $signed({kick_q[FW-1], kick_q});
     wire signed [FW:0]  r_sum  = $signed({{(FW-RW+1){r_q[RW-1]}}, r_q}) + r_step;
     wire [RW-1:0]       r_next = r_sum[RW-1:0];
@@ -329,7 +332,7 @@ module cdr_decimated_loop #(
     wire [1:0] skip_cnt = adv[1:0] - 2'd4;      // adv=5,6 -> 1,2
     wire [1:0] dup_cnt  = 2'd4 - adv[1:0];      // adv=3     -> 1
 
-    assign freq_trim  = (FW+1)'($signed(freq_q));
+    assign freq_trim  = (FW+1)'(freq_wide);
 
     always_ff @(posedge clk_q or negedge rst_n) begin
         if (!rst_n) begin
@@ -379,7 +382,7 @@ module cdr_decimated_loop #(
                 // Stage (c): integral update from the PREVIOUS window's
                 // decision (one registered add + clamp).
                 if (decision_valid_q && any_q) begin
-                    freq_q <= freq_next;
+                    freq_q <= FSW'(freq_next);
                     kick_q <= kick_next;      // kicks only after vote windows
                     stale_cnt_q <= '0;
                     leak_cnt_q  <= '0;
@@ -404,8 +407,8 @@ module cdr_decimated_loop #(
                     if (LEAK_ON) begin
                         if (LEAK_WBITS == 0 || leak_cnt_q == LEAK_MAX) begin
                             leak_cnt_q <= '0;
-                            if (freq_q > 0)      freq_q <= freq_q - FW'(1);
-                            else if (freq_q < 0) freq_q <= freq_q + FW'(1);
+                            if (freq_wide > 0)      freq_q <= FSW'(freq_wide - FW'(1));
+                            else if (freq_wide < 0) freq_q <= FSW'(freq_wide + FW'(1));
                         end else begin
                             leak_cnt_q <= leak_cnt_q + 1'b1;
                         end
@@ -483,7 +486,7 @@ module cdr_decimated_loop #(
                     // delay the sampling phase: freq_q increases.  Clamp
                     // applies to the incremented value (matches the legacy
                     // always_comb freq_next exactly).
-                    freq_q <= freq_next_l;
+                    freq_q <= FSW'(freq_next_l);
 
                     kick_q     <= vote_pos ? KP : vote_neg ? -KP : FW'(0);
                     r_q        <= r_next;
@@ -509,8 +512,8 @@ module cdr_decimated_loop #(
                     if (LEAK_ON) begin
                         if (LEAK_WBITS == 0 || leak_cnt_q == LEAK_MAX) begin
                             leak_cnt_q <= '0;
-                            if (freq_q > 0)      freq_q <= freq_q - FW'(1);
-                            else if (freq_q < 0) freq_q <= freq_q + FW'(1);
+                            if (freq_wide > 0)      freq_q <= FSW'(freq_wide - FW'(1));
+                            else if (freq_wide < 0) freq_q <= FSW'(freq_wide + FW'(1));
                         end else begin
                             leak_cnt_q <= leak_cnt_q + 1'b1;
                         end

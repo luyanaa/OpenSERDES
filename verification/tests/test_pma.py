@@ -1,11 +1,16 @@
+import copy
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+
+from scripts import measure_cdr_loop as cdr_measure
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,6 +24,162 @@ RX = ["rtl/cdr_parallel_top.sv", "rtl/sampler_bank.sv",
       "rtl/receiver_sampler.sv", "pma/rx_clk8.sv"]
 TX = ["rtl/tx_prbs31_macro.sv", "rtl/tx_parallel_mux.sv",
       "pma/tx_clk4.sv", "pma/tx_driver.sv"]
+
+
+class TestCdrMeasurement(unittest.TestCase):
+    REPORT = """Startpoint: reg_a (rising edge-triggered flip-flop clocked by clk_q)
+Endpoint: reg_b (rising edge-triggered flip-flop clocked by clk_q)
+Path Group: clk_q
+Path Type: max
+    0.125000  0.125000 ^ reg_a/Q (sg13g2_dfrbpq_1)
+                2.250000 data arrival time
+   -0.100000    1.900000 library setup time
+                1.900000 data required time
+-------------------------------------
+                1.900000 data required time
+               -2.250000 data arrival time
+-------------------------------------
+               -0.350000 slack (VIOLATED)
+"""
+    STATS = {"modules": {"\\measure_cdr": {
+        "num_cells": 3, "area": 110.0,
+        "num_cells_by_type": {"sg13g2_dfrbpq_1": 2, "sg13g2_inv_1": 1},
+    }}}
+    LIB = """library (sg13g2_stdcell_typ_fixture) {
+    time_unit : "1ns";
+    capacitive_load_unit (1, pf);
+    wire_load ("Zero") { capacitance : 0.0001; }
+    cell (sg13g2_dfrbpq_1) {
+        area : 50.0;
+        ff (IQ, IQN) { clocked_on : "CLK"; }
+    }
+    cell (sg13g2_inv_1) {
+        area : 10.0;
+    }
+}
+"""
+
+    def stat(self, stats):
+        return cdr_measure.parse_yosys_stat(json.dumps(stats),
+                                            flop_cells={"sg13g2_dfrbpq_1"})
+
+    def test_sta_labels_not_arbitrary_numbers(self):
+        result = cdr_measure.parse_sta_report(self.REPORT + "12345.6789\n-99999.000\n")
+        self.assertEqual(result["arrival_ns"], 2.25)
+        self.assertEqual(result["slack_ns"], -0.35)
+        self.assertEqual((result["startpoint"], result["endpoint"]), ("reg_a", "reg_b"))
+        met = self.REPORT.replace("2.250000", "1.250e+0").replace("-0.350000", "0.650000").replace("VIOLATED", "MET")
+        self.assertEqual(cdr_measure.parse_sta_report(met)["slack_ns"], 0.65)
+
+    def test_sta_missing_or_ambiguous_paths(self):
+        for marker in ("Startpoint:", "Endpoint:", "Path Group:", "Path Type:",
+                       "slack (", "data arrival time", "data required time"):
+            report = "\n".join(line for line in self.REPORT.splitlines() if marker not in line)
+            with self.subTest(marker=marker), self.assertRaises(ValueError):
+                cdr_measure.parse_sta_report(report)
+        for text in ("", "No paths found.\n0.32\n", "Delay Time\n1.233 9.999\n", self.REPORT * 2):
+            with self.subTest(text=text[:30]), self.assertRaises(ValueError):
+                cdr_measure.parse_sta_report(text)
+
+    def test_sta_inconsistent_operands_or_status(self):
+        for old, new in (("Path Group: clk_q", "Path Group: clk_ph"), ("Path Type: max", "Path Type: min"),
+                         ("VIOLATED", "MET"), ("-2.250000", "2.250000"),
+                         ("-2.250000", "-2.250001"),
+                         ("1.900000 data required time", "1.901000 data required time"),
+                         ("-0.350000", "-0.351000"), ("-0.350000", "-0.350003"),
+                         ("-0.350000", "-0.35")):
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                cdr_measure.parse_sta_report(self.REPORT.replace(old, new, 1))
+        for old in ("2.250000", "1.900000", "-0.350000"):
+            for new in ("NaN", "inf", "-Infinity", "1e309"):
+                with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                    cdr_measure.parse_sta_report(self.REPORT.replace(old, new))
+
+    def test_sta_diagnostics_fail_even_with_a_path(self):
+        for error in ("Error: unknown cell", "ERROR: broken netlist",
+                      "[ERROR STA-0123] missing clock", "Error STA-123: problem",
+                      "Warning: library missing", "[WARNING STA-0002] partial read",
+                      'invalid command name "bad"'):
+            with self.subTest(error=error), self.assertRaises(ValueError):
+                cdr_measure.parse_sta_report(error + "\n" + self.REPORT)
+
+    def test_yosys_area_and_flops(self):
+        result = self.stat(self.STATS)
+        self.assertEqual(result["area_um2"], 110.0)
+        self.assertEqual(result["mapped_cell_count"], 3)
+        self.assertEqual(result["mapped_flop_count"], 2)
+        for key in ("num_cells", "area", "num_cells_by_type"):
+            stats = copy.deepcopy(self.STATS)
+            del stats["modules"]["\\measure_cdr"][key]
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.stat(stats)
+        for key, value in (("area", float("nan")), ("area", float("inf")),
+                           ("area", 0), ("area", -1), ("area", True),
+                           ("num_cells", 4), ("num_cells", 3.0), ("num_cells", True),
+                           ("num_processes", 1), ("num_memories", 1)):
+            stats = copy.deepcopy(self.STATS)
+            stats["modules"]["\\measure_cdr"][key] = value
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                self.stat(stats)
+
+    def test_yosys_unmapped_or_wrong_top(self):
+        for name in ("$_DFF_P_", "other_pdk_dff", "sg13g2_inv_2"):
+            stats = copy.deepcopy(self.STATS)
+            cells = stats["modules"]["\\measure_cdr"]["num_cells_by_type"]
+            cells[name] = cells.pop("sg13g2_dfrbpq_1")
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.stat(stats)
+        stats = copy.deepcopy(self.STATS)
+        stats["modules"]["wrong"] = stats["modules"].pop("\\measure_cdr")
+        with self.assertRaises(ValueError):
+            self.stat(stats)
+        stats["modules"]["measure_cdr"] = stats["modules"]["wrong"]
+        with self.assertRaises(ValueError):
+            self.stat(stats)
+        stats = copy.deepcopy(self.STATS)
+        stats["design"] = {"num_cells": 3, "area": 10.0, "num_cells_by_type": {}}
+        with self.assertRaises(ValueError):
+            self.stat(stats)
+        for text in ("{}", "null", "[]", "1", "{}\n123", '{"modules":{},"modules":{}}'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                cdr_measure.parse_yosys_stat(text, flop_cells={"sg13g2_dfrbpq_1"})
+
+    def test_liberty_units_and_cells(self):
+        lib = cdr_measure.parse_liberty(self.LIB)
+        self.assertTrue(lib["cells"]["sg13g2_dfrbpq_1"]["is_flop"])
+        self.assertFalse(lib["cells"]["sg13g2_inv_1"]["is_flop"])
+        self.assertEqual((lib["time_unit"], lib["capacitance_unit"]), ("ns", "pF"))
+        for old, new in (("sg13g2_stdcell_typ_fixture", "other_lib"), ('"1ns"', '"1ps"'),
+                         ("1, pf", "1, ff"), ('"Zero"', '"Other"'),
+                         ("area : 50.0", "area : NaN"), ("ff (", "ff_bank (")):
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                cdr_measure.parse_liberty(self.LIB.replace(old, new))
+
+    def test_constraints_keep_the_real_clock_period(self):
+        args = SimpleNamespace(period_ns=2.0, input_slew_ns=0.1, output_load_pf=0.01)
+        script = cdr_measure.sta_script("TT", "sg13g2_stdcell_typ_fixture", args)
+        self.assertIn("create_clock -name clk_q -period 2 ", script)
+        self.assertNotIn("multicycle", script)
+        self.assertNotIn("false_path", script)
+        for top, follow in (("cdr_decimated_loop", 0), ("cdr_decimated_loop", 1),
+                            ("cdr_parallel_top", 1)):
+            wrapper = cdr_measure.make_wrapper(top, follow)
+            self.assertIn(".phase_init(3'b000)", wrapper)
+            self.assertIn(f".CLK_FOLLOW({follow})", wrapper)
+            self.assertIn(".DECIM(16)", wrapper)
+
+    def test_tool_exit_zero_errors_and_clobber_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            runner = cdr_measure.Runner(work)
+            with self.assertRaises(RuntimeError):
+                runner.run([sys.executable, "-c", "raise SystemExit(7)"], work, "bad_return")
+            with self.assertRaises(ValueError):
+                runner.run([sys.executable, "-c", 'print("Error: fixture")'], work, "sta_fake")
+            self.assertEqual(runner.commands[1]["returncode"], 0)
+            self.assertTrue((work / "sta_fake.stdout.log").exists())
+            with self.assertRaises(FileExistsError):
+                cdr_measure.new_dir(work)
 
 
 class TestPmaDependency(unittest.TestCase):
@@ -124,6 +285,22 @@ class TestPmaBehavior(unittest.TestCase):
                             "LEAK_UI_BITS": leak_bits, "LOCK_STALE_BITS": stale_bits})
                         self.run_sim(executable, top)
 
+    def test_loop_frequency_parameters(self):
+        top = "tb_cdr_decimated_loop"
+        for follow in (0, 1):
+            for decim in (4, 16):
+                for frac, ki, probe in (
+                        (1, 1, 12), (3, 1, 4), (4, 3, 12), (6, 1, 3),
+                        (8, 0, 12), (8, -3, 12), (8, 17, 16),
+                        (8, 2047, 12), (8, 2048, 12), (8, 4097, 12),
+                        (10, 3, 16)):
+                    with self.subTest(follow=follow, decim=decim, frac=frac,
+                                      ki=ki, probe=probe):
+                        executable = self.compile(top, ["rtl/cdr_decimated_loop.sv"], params={
+                            "CLK_FOLLOW": follow, "DECIM": decim,
+                            "FREQ_FRAC": frac, "KI": ki, "FRAC_BITS": probe})
+                        self.run_sim(executable, top)
+
     def test_tx_data_and_clock_control(self):
         for structural in (False, True):
             for rate in (250, 500):
@@ -150,6 +327,15 @@ class TestPmaBehavior(unittest.TestCase):
                 for ppm in (-1000, 1000):
                     with self.subTest(structural=structural, rate=rate, ppm=ppm):
                         self.run_sim(executable, "tb_rx_parallel_pma", [f"+PPM={ppm}"])
+
+    def test_loop_phase_checker_fails_closed(self):
+        top = "tb_cdr_decimated_loop"
+        for follow in (0, 1):
+            with self.subTest(follow=follow):
+                executable = self.compile(top, ["rtl/cdr_decimated_loop.sv"],
+                                          params={"CLK_FOLLOW": follow})
+                self.run_sim(executable, top, ["+INJECT_PHASE_ERROR"],
+                             failure="phase/slip mismatch")
 
     def test_checkers_fail_closed(self):
         top = "tb_rx_clk8_causal"
